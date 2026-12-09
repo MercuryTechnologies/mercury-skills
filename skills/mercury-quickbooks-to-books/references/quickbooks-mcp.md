@@ -10,7 +10,7 @@ Recommend they also set `QUICKBOOKS_DISABLE_WRITE`, `QUICKBOOKS_DISABLE_UPDATE` 
 
 ## 1. Company settings: `get_preferences`, `get_company_info`
 
-Call `get_preferences` (no arguments) before asking the Step 1 questions, and use it to prefill them:
+Call `get_preferences` (no arguments) before confirming the Step 1 dates, and use it to prefill them:
 
 | Field | Use |
 |---|---|

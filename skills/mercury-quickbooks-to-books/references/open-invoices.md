@@ -32,8 +32,6 @@ The plan names one approach.
 - **Opening balances** (SKILL.md Step 8, after the invoices exist): the clearing ledger gets `−R` (a debit, since the ledger is `credit`), and the A/R ledger gets **QBO A/R − R**, normally `0`.
 - **Result:** A/R equals QBO's A/R, the clearing ledger nets to `0` (the invoices credit it by `R`), and the opening balances ledger ends where it would have with a plain A/R opening balance. Revenue and sales tax aren't touched.
 
-With the journal-entry path (`journal-entry-path.md`), put the same two amounts in that entry instead of opening balances.
-
 If Books has no A/R ledger, don't create one: invoices post A/R to the ledger Books uses for them. After the first invoice is created, find that ledger in its journal entry (`listBooksJournalEntries` for the cutover date with `expand: "lineEntries"`), and use it for the A/R remainder.
 
 ## 4. Build each invoice
@@ -44,7 +42,7 @@ Build every request with a script from the saved file:
 |---|---|
 | `referenceNumber` | The QBO invoice number. If it's empty, `QBO-<Id>`. |
 | `customer` | The Mercury customer ID from §2. |
-| `effectiveDate` | The cutover date. Books has no entries before its start date. Put the original QBO invoice date in `notes`. |
+| `effectiveDate` | The cutover date (the Books entries start date). Books has no entries before it. Put the original QBO invoice date in `notes`. |
 | `dueDate` | QBO's due date, even if it's already past (the invoice then shows as overdue, as it does in QBO). |
 | `lines` | One line per QBO line, with its description and amount, and a `Sales tax` line for the tax total, all on the clearing ledger. |
 | `notes` | `Recreated from QuickBooks invoice <number>, dated <date>, total <total>.` |

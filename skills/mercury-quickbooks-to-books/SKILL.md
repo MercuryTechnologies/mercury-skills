@@ -4,7 +4,7 @@ description: "Switch a company's bookkeeping from QuickBooks Online (QBO) to Mer
 metadata:
   version: "1.0.0"
   category: agentic
-  scopes: [read, ledgers:create, ledgers:update, ledgers:delete, journal_entries:create, journal_entries:update, books_transactions:categorize, books_categorization_rules:create, books_categorization_rules:delete, accrual_sources:create, accrual_sources:update, payment_applications:create]
+  scopes: [read, ledgers:create, ledgers:update, ledgers:delete, journal_entries:update, books_transactions:categorize, books_categorization_rules:create, books_categorization_rules:delete, accrual_sources:create, accrual_sources:update, payment_applications:create]
   requires: []
 ---
 
@@ -37,27 +37,20 @@ Never invent account data. If a source fails or returns partial data, stop and s
 - `getBooksBalanceSheet` has no `date` parameter. A `date` is ignored and you get today's balance sheet. Always pass `startDate` and `endDate`.
 - `categorizeBooksTransactions`: at most **90 items** per call, and the splits are **signed** (`references/replace-books-chart.md` §3 has the rule and a worked example).
 
-## Step 1 — Ask for the cutover date (always ask; never assume)
+## Step 1 — Read the cutover date from Books
 
-Ask, in one message:
+**The cutover date is always the Books entries start date**: the first day Books is the book of record. `setBooksLedgerOpeningBalances` dates every opening balance on that start date, and Books has no entries before it, so the two must be the same day. Opening balances are QBO's balances at the **end of the day before** it. Read the start date; don't ask the user to pick a cutover.
 
-If QuickBooks tools are available, call `get_preferences` and `get_company_info` first (`references/quickbooks-mcp.md` §1; with the hosted connector, `company_directory` then `company_get_context`) to prefill the fiscal year and confirm the company.
+Find the entries start date with `getBooksBalanceSheet`, `period: "monthly"`, `startDate` = today minus 5 years, `endDate` = today. Columns before the entries start date come back with `isPartial: true` and **no `startDate`**. The entries start date is the `startDate` of the first column that has one. If even the first column has a `startDate`, the start date may be earlier: query the 5 years before that window, and repeat until a column without a `startDate` appears, or ask the user to read the start date in the Mercury app.
 
-1. **Cutover date** — the first day Books is the book of record (e.g. `2027-01-01`). Opening balances are QBO's balances at the **end of the day before** it.
-2. **Fiscal year start** (default January 1) — needed to decide how income and expense balances move (Step 6).
+If QuickBooks tools are available, call `get_preferences` and `get_company_info` too (`references/quickbooks-mcp.md` §1; with the hosted connector, `company_directory` then `company_get_context`) to prefill the fiscal year and confirm the company. Then confirm, in one message:
 
-Recommend a cutover on the first day of a fiscal year, or failing that the first of a month whose prior month is closed in QBO. Warn that QBO must not change on or before the cutover after you pull the trial balance; if it does, rerun the balance step (it is safe to rerun — see Step 8).
+1. **Cutover date** = the Books entries start date you read (e.g. `2027-01-01`), and that opening balances will be QBO's balances at the end of the day before.
+2. **Fiscal year start** (default January 1, or QBO's setting) — needed to decide how income and expense balances move (Step 6).
 
-Then check the cutover against Books' **entries start date**, because `setBooksLedgerOpeningBalances` dates every opening balance on that start date, not on a date you choose:
+If the user wants a different cutover, they change the Books entries start date in the Mercury app first (this tool set can't change it), and you read it again. Warn that moving the start date can hide or change activity and opening balances already in Books, so they should read what the app says before confirming. Never continue with a cutover that differs from the start date.
 
-- Call `getBooksBalanceSheet` with `period: "monthly"`, `startDate` = cutover minus 4 years, `endDate` = cutover. Columns before the entries start date come back with `isPartial: true` and **no `startDate`**. The entries start date is the `startDate` of the first column that has one. If even the first column of the window has a `startDate`, the start date may be earlier: query an earlier window, or ask the user to read it in the Mercury app, before suggesting any change to it.
-- **Start date = cutover** → use `setBooksLedgerOpeningBalances` (the default path).
-- **Start date ≠ cutover** → stop and tell the user. Options, in this order:
-  1. Change the Books start date in the Mercury app to the cutover date, then continue. (This tool set can't change it.) Warn that moving it can hide or change activity and opening balances already in Books; the user should read what the app says before confirming.
-  2. Use the Books start date as the cutover instead. Opening balances are then QBO's balances at the end of the day before the start date. This needs no change in Books, and it's the right choice when Books already has activity after its start date.
-  3. Keep both dates and post one balanced journal entry dated the cutover with `bulkCreateBooksJournalEntries` (see `references/journal-entry-path.md`). Only offer this if the start date is **before** the cutover and the books have no activity between them that would double-count.
-
-  Also show what Books already holds: ledgers with opening balances (Step 3), and whether there's activity after the start date (nonzero balance-sheet totals in later columns). Both change which option fits.
+Say whether the cutover falls on a fiscal year start (a mid-year cutover needs one decision in Step 6), and whether QBO is closed through the day before it. Warn that QBO must not change on or before the cutover after you pull the trial balance; if it does, rerun the balance step (it is safe to rerun — see Step 8). Also show what Books already holds: ledgers with opening balances (Step 3), and whether there's activity after the start date (nonzero totals in the balance sheet's later columns).
 
 ## Step 2 — Pull QuickBooks data
 
@@ -195,7 +188,7 @@ In the order of `references/replace-books-chart.md` §6, at most 100 items per c
 
 1. `updateBooksLedgers` to move old ledgers out of the way of QBO names and numbers, then to rename, renumber and re-parent reused ledgers. Then `createBooksLedgers` — parents, then children (fill in new parent IDs from the previous response; a QBO sub-account of a kept ledger gets the kept ledger's ID).
 2. **Open invoices**, if the plan recreates them: `createBooksInvoice` for each, then `createBooksPaymentApplications` for payments already in Books (`references/open-invoices.md` §4–5). Customers must exist in Mercury first; an invoice whose customer is still missing isn't created, and its balance goes into the A/R remainder.
-3. `setBooksLedgerOpeningBalances` — the one final balance per ledger from Step 6, including `0` on every ledger being cleared, and the A/R remainder and clearing offset from the invoices actually created (`references/open-invoices.md` §3). If the plan uses the journal-entry path instead (Step 1, option 3), post that entry here (`references/journal-entry-path.md`) and set no opening balances apart from the clears.
+3. `setBooksLedgerOpeningBalances` — the one final balance per ledger from Step 6, including `0` on every ledger being cleared, and the A/R remainder and clearing offset from the invoices actually created (`references/open-invoices.md` §3).
 4. **Bill Pay.** If the user said they'd move Bill Pay off old ledgers (`references/invoice-bill-pay-checks.md` checks 6–7), ask whether that's done. Any old ledger Bill Pay still uses, or that the user hasn't checked, moves to Stays. Don't ask about Invoicing's default accounts here.
 5. Save the profit and loss totals for Step 9, then move categorization rules (`references/replace-books-chart.md` §4).
 6. Move entries: `categorizeBooksTransactions` for bank transactions (at most 90 per call, built by script), `updateBooksBill` for bill lines, and `bulkUpdateBooksJournalEntries` for the approved manual entries only. Invoice lines don't move.
@@ -208,8 +201,8 @@ Reruns are safe: look ledgers up from the run log or `getBooksLedgers` before cr
 ## Step 9 — Verify and report
 
 - `getBooksLedgers` (one call, `limit: 1000`): every ledger is a QBO ledger, a kept ledger, the open-invoice clearing ledger, or on the plan's Stays list. List anything else.
-- From that full listing: every surviving ledger in the plan has the planned `openingBalance`, every cleared ledger's `openingBalance` is missing or `0`, and every deleted ledger is gone. (A `getBooksLedgers` call with `ids` takes at most 100 IDs, all of which must still exist, so don't use it to check deleted ledgers.) With the journal-entry path, check that entry and the ledger balances instead.
-- `getBooksBalanceSheet` with `period: "daily"` and `startDate` = `endDate` = the cutover date (opening balances are dated the start date, so they first show there): total assets, liabilities and equity match QBO's balance sheet for the day before cutover (`get_balance_sheet` from Step 2, or the user's export), to the cent, apart from the reconciling items. The daily report includes activity dated the cutover day itself, so subtract that activity first, except the recreated invoices, which are part of the opening position. Compute differences in code.
+- From that full listing: every surviving ledger in the plan has the planned `openingBalance`, every cleared ledger's `openingBalance` is missing or `0`, and every deleted ledger is gone. (A `getBooksLedgers` call with `ids` takes at most 100 IDs, all of which must still exist, so don't use it to check deleted ledgers.)
+- `getBooksBalanceSheet` with `period: "daily"` and `startDate` = `endDate` = the cutover date (opening balances are dated the start date, which is the cutover, so they first show there): total assets, liabilities and equity match QBO's balance sheet for the day before cutover (`get_balance_sheet` from Step 2, or the user's export), to the cent, apart from the reconciling items. The daily report includes activity dated the cutover day itself, so subtract that activity first, except the recreated invoices, which are part of the opening position. Compute differences in code.
 - The opening balances ledger equals the net of the opening balances actually written, including kept balances (the plan's expected residual). With every balance set and nothing kept, that's QBO's Opening Balance Equity, normally 0; Mercury-linked balances that weren't set change it by their amount. Any other difference means a balance is missing or has the wrong sign: find it before reporting done.
 - `getBooksProfitAndLoss` for the cutover to today: total revenue, total expenses and net income equal the totals saved before the moves (`references/replace-books-chart.md` §6). A difference means an entry moved to a ledger of another type, or a move failed.
 - Open invoices, if recreated (`references/open-invoices.md` §6): every planned invoice exists with the planned `amountRemaining`, the clearing ledger nets to `0`, and the A/R ledger equals QBO's A/R.

@@ -77,6 +77,14 @@ Save the raw report JSON next to the run log (`qbo-trial-balance-<end date>.json
 
 Keep its `TOTAL ASSETS`, `Total Liabilities` and `Total Equity` summary rows. They're the targets for SKILL.md Step 9, and they let you catch a trial balance that sums correctly but was pulled for the wrong date or basis.
 
+## 5. Open invoices: `search_invoices`, `search_customers`
+
+```json
+{ "criteria": { "filters": [{ "field": "Balance", "value": 0, "operator": ">" }], "fetchAll": true, "asc": "Id" } }
+```
+
+The result is a `Found N invoices` line followed by one Invoice object per line; check the count. Keep `Id`, `DocNumber`, `CustomerRef` (`value` and `name`), `TxnDate`, `DueDate`, `TotalAmt`, `Balance`, `TxnTaxDetail.TotalTax`, and each `Line` with `DetailType` `SalesItemLineDetail` or `DiscountLineDetail` (`Description`, `Amount`; discounts are negative in Books). Skip `SubTotalLineDetail` lines. Get each customer's `PrimaryEmailAddr.Address` with `search_customers` filtered on `Id`. How to use them: `open-invoices.md`.
+
 ## If a call fails
 
 The server returns errors as text starting with `Error`. `AuthenticationFailed` or a token error means the refresh token has lapsed (it lasts about 100 days): the user has to run `npm run auth` again. Don't retry in a loop, and don't switch to the CSV path on your own. Say what failed and offer the CSV exports from SKILL.md.
@@ -93,6 +101,7 @@ If the session has Intuit's hosted connector instead of the local server, the to
 | `search_accounts` (active / inactive) | `accounts_search` | Two passes: the default (active only), then `active: false`. Use `limit: 500` and follow `next_cursor` until it's `null`; check the item count against `total_count`. Fields: `id`, `name`, `fully_qualified_name`, `type`, `sub_type`, `classification`, `active`, `is_sub_account`, `parent.id`, `currency`. The account number is missing when `features.account_numbers` is `false`; treat every account as unnumbered. Don't use `text`: its rows can be incomplete. Inactive names can end in " (deleted)": strip that before matching names. `current_balance` is today's balance and reads `0.00` on income and expense accounts: never use it for opening balances. |
 | `get_trial_balance` | `reports_trial_balance` | `period: { start: <fiscal year start>, end: <cutover − 1> }`, `basis: "Accrual"`. **Always pass `basis`**: if you leave it out, the report uses the company's own basis, which may be Cash. Check `meta.basis` is `Accrual` and `meta.period.end` is the date you asked for. Account rows have `kind: "Data"`, `id` (the account `Id` to join on), `label` (the fully qualified name) and `values.Debit` / `values.Credit` (numbers, `null` on the empty side). Use `values`, never the display `cells`. |
 | `get_balance_sheet` | `reports_balance_sheet` | `period: { as_of: <cutover − 1> }`, `basis: "Accrual"`. Read `values.Total` on the Summary rows for total assets, total liabilities and total equity. |
+| `search_invoices` | `transactions_search` | Type Invoice, status open. Follow the cursor to the end and check the count. Keep the same fields as §5: ID, invoice number, customer, dates, lines, tax, total and open balance. Get customer emails from the connector's customer search tool (find it by description). |
 
 Also with this connector:
 - If a report's `meta.truncated` is set, don't use it: narrow the request or run it again.

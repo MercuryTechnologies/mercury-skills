@@ -14,7 +14,7 @@ The exception is **cash on hand** (`Bank` + `CashOnHand`): it has no feed, so Bo
 
 ### QBO system accounts: left out, balance moves to Books' own ledger
 
-Match on the exact QBO account name. QBO can hold several accounts with the same system name (for example, several "Reconciliation Discrepancies" accounts); handle each by its `Id`. Books already has a ledger for each one, so no new ledger is created. A nonzero balance goes to the Books ledger in the right-hand column.
+Match on the exact QBO account name. QBO can hold several accounts with the same system name (for example, several "Reconciliation Discrepancies" accounts); handle each by its `Id`. The QBO account itself is never created. A nonzero balance goes to the Books ledger in the right-hand column.
 
 | QBO account (exact name) | What to do | A nonzero balance goes to |
 |---|---|---|
@@ -31,7 +31,18 @@ Match on the exact QBO account name. QBO can hold several accounts with the same
 | Uncategorized Asset | **Keep**, as asset / `uncategorizedAssets` | Itself |
 | Inventory Asset | Keep only if the company tracks inventory. Ask | Itself, or leave out if it's zero and unused |
 
-Find each Books target by `requiredLedgerPurpose` or by name. Use the default numbers only as a hint: a chart that has been edited may number them differently. If a target doesn't exist in this Books chart, say so and ask whether to create it.
+Find each Books target by `requiredLedgerPurpose` or by name. Use the default numbers only as a hint: a chart that has been edited may number them differently.
+
+**Missing targets.** Many Books charts have no A/R, A/P, Undeposited Funds or Cash - Adjustments ledger, and none of them is a required ledger there. When one is missing, offer to create it as an **ordinary ledger**, and tell the user it isn't required, so Books won't stop it being renamed or deleted:
+
+| Ledger | `type` / `subType` | `debitCredit` | Number |
+|---|---|---|---|
+| Accounts Receivable | asset / currentAssets | debit | 12000 |
+| Accounts Payable | liability / currentLiabilities | credit | 20000 |
+| Undeposited Funds | asset / currentAssets | debit | 10600 |
+| Cash - Adjustments | asset / currentAssets | debit | 10900 |
+
+12000 and 20000 are on the reserved list (§5) because they're these ledgers' numbers, so using them here isn't a reserved-number error. If Books refuses a number, use the next free one. Don't create an A/R ledger when open invoices are recreated (`open-invoices.md` §3). For any other missing target, say so and ask where the balance goes.
 
 A QBO account the user marks "don't bring this over" is also left out. Its balance has to go somewhere: ask where, or don't leave it out.
 
@@ -102,7 +113,7 @@ Books uses 5-digit numbers. The ranges below are Books' standard chart (step 100
 
 **Taken numbers** are every `sortCode` in the live Books chart, plus the numbers Books keeps for its own ledgers even when they're missing: 12000, 19000, 20000, 24150, 24400, 24910, 24920, 24930, 24940, 24950, 24980, 24990, 43600, 53010, 53020, 53040, 53180, 53200, 53201, 53260, 53400, 53540, 53720, 55930, 59900, 80100, 80200, 80300.
 
-Match reused old ledgers (SKILL.md Step 4, rules 3–5) before numbering anything. A QBO number equal to the number of the old ledger it reuses isn't a collision. A number held by an old ledger that will be deleted is taken until that ledger is renamed out of the way (`replace-books-chart.md` §6).
+Match reused old ledgers (SKILL.md Step 4, rules 4–6) before numbering anything. A QBO number equal to the number of the old ledger it reuses isn't a collision. A number held by an old ledger that will be deleted is taken until that ledger is renamed out of the way (`replace-books-chart.md` §6).
 
 Numbering an account:
 
@@ -118,7 +129,7 @@ The plan can't go ahead while two accounts share a number, or while a number lan
 
 - Keep QBO's names. A sub-account takes its full QBO path with `Parent: Child` spacing: QBO `Fixed Assets:Computers` becomes `Fixed Assets: Computers`. It's also created with `parentId` set to its parent.
 - A child must have its parent's `type` and `subType`. If the mapped subtypes differ, create the child top-level (keeping the `Parent: Child` name) and note it.
-- Names must be unique in Books. Two QBO accounts that end up with the same Books name, or one that clashes with an existing Books ledger of a different type, go in the review list. Never rename one on your own.
+- Names must be unique in Books, **case-insensitively** (`Payroll expenses` clashes with `Payroll Expenses`). Check every planned name against every ledger that will remain before creating anything. A QBO account whose name matches a kept ledger of the same type maps to that ledger, and its sub-accounts are created under it (SKILL.md Step 4, rule 3). Two QBO accounts that end up with the same Books name, or one that clashes with a ledger of a different type, go in the review list. Never rename one on your own.
 
 ## 7. Review list (everything the user must look at before Step 7)
 
@@ -129,10 +140,11 @@ Build it from the steps above, and don't show the plan as ready while any **bloc
 | UNMAPPED account type | Yes |
 | DUPLICATE account number | Yes |
 | RESERVED number used | Yes |
-| Duplicate Books name | Yes |
+| Duplicate Books name (case-insensitive) | Yes |
 | Bank or card with a balance but no Books ledger yet | Yes, until the account is connected or the user decides |
-| Left-out account with a nonzero balance but no Books target | Yes |
-| Near match to an old Books ledger (SKILL.md Step 4, rule 5) | Yes, until the user picks reuse or create |
+| Left-out account with a nonzero balance but no Books target | Yes, until the user says create it as an ordinary ledger or where the balance goes |
+| Open-invoice customer with no Mercury customer (`open-invoices.md` §2) | No; that invoice's balance goes on the A/R ledger instead |
+| Near match to an old Books ledger (SKILL.md Step 4, rule 6) | Yes, until the user picks reuse or create |
 | Old ledger with entries but no same-type target (`replace-books-chart.md` §2) | Yes, until the user picks a target |
 | Manual entry on an old ledger with no answer to its proposal | Yes, until the user approves, changes or skips it |
 | Invoicing or Bill Pay check that needs the user (`invoice-bill-pay-checks.md`) | Not for the plan; blocks the deletes in SKILL.md Step 8 until the user confirms |

@@ -1,0 +1,100 @@
+# Pulling from QuickBooks with Intuit's QuickBooks Online MCP server
+
+Written against [intuit/quickbooks-online-mcp-server](https://github.com/intuit/quickbooks-online-mcp-server) (main at `e63ce78`, Dec 2026). The tool names below are that server's own. The client prefixes them (for example `mcp__quickbooks__search_accounts`), so match on the suffix. If the session has Intuit's hosted QuickBooks connector instead, its tool names and fields differ: use the last section, "Intuit's hosted QuickBooks connector". For any other QuickBooks integration, find the account-list, trial-balance, balance-sheet and preferences tools by description and apply the same rules.
+
+## Setup the user does once
+
+The server runs locally over stdio, and Intuit's OAuth app setup gates it: the user registers an app on the Intuit Developer Portal, runs `npm run auth` once, and puts `QUICKBOOKS_CLIENT_ID`, `QUICKBOOKS_CLIENT_SECRET`, `QUICKBOOKS_REFRESH_TOKEN`, `QUICKBOOKS_REALM_ID` and `QUICKBOOKS_ENVIRONMENT` (`production` for a real company) in the server's config. You can't do any of this for them, and never ask them to paste their secrets into the chat.
+
+Recommend they also set `QUICKBOOKS_DISABLE_WRITE`, `QUICKBOOKS_DISABLE_UPDATE` and `QUICKBOOKS_DISABLE_DELETE` to `"true"`. This skill only reads QuickBooks, and the read tools (`get_*`, `search_*`) stay available.
+
+## 1. Company settings: `get_preferences`, `get_company_info`
+
+Call `get_preferences` (no arguments) before asking the Step 1 questions, and use it to prefill them:
+
+| Field | Use |
+|---|---|
+| `AccountingInfoPrefs.FirstMonthOfFiscalYear` | Default fiscal-year start for Step 1. Confirm it with the user. |
+| `AccountingInfoPrefs.BookCloseDate` | If it's earlier than cutover − 1, the period being migrated isn't closed in QBO. Warn that later QBO edits will change the balances. |
+| `ReportPrefs.ReportBasis` | Informational only. Always pull the trial balance on `Accrual`. |
+| `CurrencyPrefs.MultiCurrencyEnabled` | If `true`, stop and tell the user. Books opening balances are single-currency, and foreign-currency accounts need their home-currency balance confirmed by hand. |
+
+`get_company_info` gives `CompanyName`. Show it next to the Books `companyName` so the user can confirm both sides are the same company.
+
+## 2. Chart of accounts: `search_accounts`
+
+QBO account queries return **active accounts only** unless asked otherwise, and this server's validator accepts `Active` with a single boolean value, not `IN (true, false)`. Make two calls and merge them by `Id`:
+
+```json
+{ "criteria": { "filters": [{ "field": "Active", "value": true }],  "fetchAll": true, "asc": "Id" } }
+{ "criteria": { "filters": [{ "field": "Active", "value": false }], "fetchAll": true, "asc": "Id" } }
+```
+
+`fetchAll: true` pages through QBO's 1,000-row query limit for you. The result is a `Found N accounts:` line followed by one JSON object per account. Check that the number of objects you parsed equals `N` on each call.
+
+Fields to keep from each Account object:
+
+| QBO field | Skill field |
+|---|---|
+| `Id` | `qboId` |
+| `Name` | `name` |
+| `FullyQualifiedName` (`Parent:Child`) | `fullyQualifiedName` |
+| `AcctNum` (often missing) | `acctNum` |
+| `AccountType` | `accountType` (drives the mapping table) |
+| `AccountSubType` | `accountSubType` (drives the overrides) |
+| `Classification` (`Asset`, `Liability`, `Equity`, `Revenue`, `Expense`) | `classification` |
+| `SubAccount`, `ParentRef.value` | `parentQboId` when `SubAccount` is true |
+| `Active` | `active` |
+| `CurrentBalance` | Informational only. It's today's balance, not the cutover balance. |
+| `CurrencyRef.value` | Flag any account not in the home currency. |
+
+You can't filter on `AcctNum` or `AccountSubType` in this server's `search_accounts`. Fetch everything and filter in code.
+
+## 3. Trial balance: `get_trial_balance`
+
+```json
+{ "start_date": "<fiscal year start containing cutover − 1>", "end_date": "<cutover − 1>", "accounting_method": "Accrual" }
+```
+
+Set `start_date` to the start of the fiscal year that contains the end date, so income and expense rows are fiscal year-to-date. Balance-sheet rows are cumulative as of `end_date` either way.
+
+The tool returns QBO's raw report JSON after a `Trial Balance Report:` line. Parse it in code:
+
+- `Header.EndPeriod` must equal the end date you asked for, and `Header.ReportBasis` must be `Accrual`. Otherwise stop.
+- `Columns.Column` are `[Account, Debit, Credit]`. Find the columns by `ColTitle`, not position.
+- Each account row is `Rows.Row[i].ColData`: `ColData[0].id` is the account `Id` (join on it, never on the name), `ColData[0].value` is the fully qualified name, and the debit and credit `value`s are strings that are `""` when empty.
+- Rows can be nested (`type: "Section"` with its own `Rows.Row`). Walk the tree and collect every row whose first cell has an `id`.
+- The grand total is the row with `group: "GrandTotal"`; its `Summary.ColData` has the total debits and credits. Check that your own sums match it and match each other, to the cent.
+- A row whose first cell has no `id` and isn't a total row (QBO sometimes adds one for unclassified amounts) can't be joined to an account. Stop and show it to the user.
+
+Save the raw report JSON next to the run log (`qbo-trial-balance-<end date>.json`) so the numbers can be audited later.
+
+## 4. Cross-check: `get_balance_sheet`
+
+```json
+{ "start_date": "<cutover − 1>", "end_date": "<cutover − 1>", "accounting_method": "Accrual" }
+```
+
+Keep its `TOTAL ASSETS`, `Total Liabilities` and `Total Equity` summary rows. They're the targets for SKILL.md Step 9, and they let you catch a trial balance that sums correctly but was pulled for the wrong date or basis.
+
+## If a call fails
+
+The server returns errors as text starting with `Error`. `AuthenticationFailed` or a token error means the refresh token has lapsed (it lasts about 100 days): the user has to run `npm run auth` again. Don't retry in a loop, and don't switch to the CSV path on your own. Say what failed and offer the CSV exports from SKILL.md.
+
+## Intuit's hosted QuickBooks connector
+
+If the session has Intuit's hosted connector instead of the local server, the tools have different names and take snake_case arguments. Apply the rules in §1–4 with these tools. The field names below were checked against the connector in December 2026.
+
+| Local server tool | Hosted connector tool | Notes |
+|---|---|---|
+| — | `company_directory` | Call first. Lists the companies with `realm_id` and `company_name`, and the `active_realm_id`. Confirm the company the user named is the active one. If it isn't listed, follow the tool's own instructions (`company_list`). |
+| `get_preferences` | `company_get_context` | `fiscal_year_start_month` (a month name), `books_closed_through` (`null` means QBO's books aren't closed: warn as for `BookCloseDate`), `home_currency`, `features.multicurrency`, `features.account_numbers`. |
+| `get_company_info` | `company_get_context` or `company_get_info` | `company_name`, to show next to the Books `companyName`. |
+| `search_accounts` (active / inactive) | `accounts_search` | Two passes: the default (active only), then `active: false`. Use `limit: 500` and follow `next_cursor` until it's `null`; check the item count against `total_count`. Fields: `id`, `name`, `fully_qualified_name`, `type`, `sub_type`, `classification`, `active`, `is_sub_account`, `parent.id`, `currency`. The account number is missing when `features.account_numbers` is `false`; treat every account as unnumbered. Don't use `text`: its rows can be incomplete. Inactive names can end in " (deleted)": strip that before matching names. `current_balance` is today's balance and reads `0.00` on income and expense accounts: never use it for opening balances. |
+| `get_trial_balance` | `reports_trial_balance` | `period: { start: <fiscal year start>, end: <cutover − 1> }`, `basis: "Accrual"`. **Always pass `basis`**: if you leave it out, the report uses the company's own basis, which may be Cash. Check `meta.basis` is `Accrual` and `meta.period.end` is the date you asked for. Account rows have `kind: "Data"`, `id` (the account `Id` to join on), `label` (the fully qualified name) and `values.Debit` / `values.Credit` (numbers, `null` on the empty side). Use `values`, never the display `cells`. |
+| `get_balance_sheet` | `reports_balance_sheet` | `period: { as_of: <cutover − 1> }`, `basis: "Accrual"`. Read `values.Total` on the Summary rows for total assets, total liabilities and total equity. |
+
+Also with this connector:
+- If a report's `meta.truncated` is set, don't use it: narrow the request or run it again.
+- `meta.no_data: true` on a report you expected to have rows means the date or company is wrong. Stop and check.
+- **This connector can write to QuickBooks.** The skill only reads QuickBooks: never call `accounts_create`, `accounts_update`, any transaction write, or `company_close_books` during a migration, even though the user's QuickBooks consent may allow them.

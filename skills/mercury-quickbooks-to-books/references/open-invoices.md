@@ -21,7 +21,7 @@ Keep for each invoice: QBO `Id`, invoice number (`DocNumber`, may be empty), the
 
 **Checks, in code:**
 - Per customer, the balances at S equal `get_aged_receivables` with `report_date` = S and `aging_method: "Report_Date"`, apart from credit memos and unapplied payments (negative open items in the aging).
-- Grouped by A/R account, the balances at S plus those negative items equal that account's trial balance row. Only A/R accounts that invoices post to are compared; an allowance or other A/R-typed account isn't (`account-type-mapping.md` §1).
+- Grouped by A/R account, the balances at S plus those negative items equal that account's trial balance row. Compare every A/R-typed account that invoices post to, **whatever its name**: an account called "Allowance for doubtful accounts" can hold all the receivables while the main A/R is `0` (`account-type-mapping.md` §1). A/R-typed accounts that no invoice posts to aren't compared.
 - Credit memos and unapplied payments open at S go in the plan and land in the A/R remainder (§3). **Any other difference stops the run**: show it per customer. Don't put an unexplained difference in the remainder, because it usually means an invoice was missed or its balance at S is wrong.
 
 ## 2. Customers
@@ -44,7 +44,7 @@ The plan names one approach.
 
 - **Let `R`** be the total balance at S of the invoices actually created.
 - **Clearing ledger:** `QuickBooks open invoices (clearing)`. Every line of every recreated invoice goes to it. The invoices credit it by `R`, and its opening balance is a debit of `R`, so it nets to `0`.
-- **A/R remainder, per ledger.** Books posts every recreated invoice to its own A/R ledger. So the Books A/R ledger gets **QBO main A/R balance − R** as its opening balance: normally `0`, or the credit memos, unapplied payments and left-out invoices from §1–2. If some invoices came from a secondary QBO A/R account (`ARAccountRef`), they now sit on the Books A/R ledger: add them back to that ledger's remainder (`R` includes them) and subtract them from the secondary account's opening balance instead. Compute this per ledger in code.
+- **A/R remainder, per ledger.** Books posts every recreated invoice to its own A/R ledger. So the Books A/R ledger gets **QBO main A/R balance − R** as its opening balance (with every invoice coming from the main A/R): normally `0`, or the credit memos, unapplied payments and left-out invoices from §1–2. If some invoices came from a secondary QBO A/R account (`ARAccountRef`), they now sit on the Books A/R ledger: add them back to that ledger's remainder (`R` includes them) and subtract them from the secondary account's opening balance instead. Compute this per ledger in code.
 - **Result:** A/R equals QBO's A/R at S, the clearing ledger is `0`, revenue and sales tax aren't touched.
 
 **Clearing ledger type, in fallback order.** Books may refuse invoice lines on some ledger types, or a negative opening balance. Try these in order, and use the first where both the opening balance and the canary invoice (§5) are accepted:

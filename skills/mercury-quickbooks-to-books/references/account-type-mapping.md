@@ -29,7 +29,7 @@ The exception is **cash on hand** (`Bank` + `CashOnHand`): it has no feed, so Bo
 
 ### QBO system accounts: left out, balance moves to Books' own ledger
 
-Match on the exact QBO account name. QBO can hold several accounts with the same system name (for example, several "Reconciliation Discrepancies" accounts); handle each by its `Id`. The QBO account itself is never created. A nonzero balance goes to the Books ledger in the right-hand column.
+Match on the QBO account name, **after removing a trailing duplicate counter**: QBO renames a second copy of a system account by adding a number in parentheses, such as `Reconciliation Discrepancies ( 69 )` or `Reconciliation Discrepancies (1)`. Strip a trailing `(` digits `)` (with any spaces) before comparing, then compare normalized names (§6). Every copy is a system account, handled by its own `Id`, and its balance goes to the same Books ledger; none of them is created as an ordinary ledger. The QBO account itself is never created. A nonzero balance goes to the Books ledger in the right-hand column.
 
 | QBO account (exact name) | What to do | A nonzero balance goes to |
 |---|---|---|
@@ -46,7 +46,11 @@ Match on the exact QBO account name. QBO can hold several accounts with the same
 | Uncategorized Asset | **Keep**, as asset / `uncategorizedAssets` | Itself |
 | Inventory Asset | Keep only if the company tracks inventory. Ask | Itself, or leave out if it's zero and unused |
 
-**Other accounts typed Accounts Receivable.** QBO lets a company add more accounts of type Accounts Receivable, often as a sub-account of A/R, such as "Allowance for doubtful accounts". Only the system A/R account (QBO's `Accounts Receivable (A/R)`) is left out. Every other A/R-typed account goes through the normal rules as asset / currentAssets: matched or created, under the Books A/R ledger when it's a QBO sub-account of A/R. Its normal balance comes from §4 (an allowance usually has a credit trial balance, so it goes in the review list as a likely contra account). Its balance is never part of the open-invoice comparison.
+**Other accounts typed Accounts Receivable.** QBO lets a company add more accounts of type Accounts Receivable, often as a sub-account of A/R, such as "Allowance for doubtful accounts". Only the system A/R account (QBO's `Accounts Receivable (A/R)`) is left out. Every other A/R-typed account goes through the normal rules as asset / currentAssets, `debit` (§4: its name doesn't make it a contra account).
+
+**Don't trust the name.** QBO lets invoices post to any A/R-typed account, so an account called "Allowance for doubtful accounts" can hold the receivables themselves: a debit balance equal to the open invoices, with the main A/R at `0`. Decide what each A/R-typed account is from where invoices post (`ARAccountRef`, `open-invoices.md` §1) and its trial balance side, not from its name:
+- **Invoices post to it** → it holds receivables. Its balance is part of the open-invoice comparison and the A/R remainder (`open-invoices.md` §3). Put it in the review list with its name, balance and invoice count, and tell the user its name doesn't match what it holds.
+- **No invoices post to it and its balance is a credit** → a real allowance: review list as a likely contra account (§4).
 
 Find each Books target by `requiredLedgerPurpose` or by name. Use the default numbers only as a hint: a chart that has been edited may number them differently.
 
@@ -143,6 +147,7 @@ Match kept and reused ledgers (SKILL.md Step 4, rules 3–5) before numbering an
 
 Numbering an account:
 
+0. **Reused ledger, QBO account without a number.** When QBO has no number for the account (or account numbers are off in QBO), the reused ledger **keeps its current Books number**, as long as that number is in its subtype's range and no other planned ledger takes it. Otherwise number it like a new account. Don't invent a number just to renumber it.
 1. **QBO number given.** Only digits count; a number with other characters, or with 6 or more digits, is treated as missing. A 5-digit number is used as is. A 3- or 4-digit number is padded to 5 digits with trailing zeros (120 → 12000, 1200 → 12000), so the numbering stays recognizable. A 1- or 2-digit number is treated as missing. Ask once whether to keep QBO numbers exactly as they are instead; if the user says keep, don't pad. If the live Books chart already has user-made ledgers with 4-digit numbers (an earlier import kept QBO's numbers), recommend keeping them, so the chart doesn't end up with two numbering schemes.
 2. **Duplicate QBO numbers.** If two QBO accounts end up with the same number (before or after padding), the active one keeps it, then the one with the lower QBO `Id`. The others go through the collision rule. List each in the plan.
 3. **Collision.** A number is taken if a kept ledger, a reused ledger or another planned ledger holds it, or it's a Books reserved number. Kept ledgers are never renumbered. An old ledger that will be deleted gives its number up once it's parked (`replace-books-chart.md` §6). On a collision, try +1 … +9. If those are taken too, number it as a new account (step 4). List the change in the plan.
@@ -154,6 +159,11 @@ Numbering an account:
 
 - Keep QBO's names. A sub-account takes its full QBO path with `Parent: Child` spacing: QBO `Fixed Assets:Computers` becomes `Fixed Assets: Computers`. It's also created with `parentId` set to its parent.
 - A child must have its parent's `type` and `subType`. If the mapped subtypes differ, create the child top-level (keeping the `Parent: Child` name) and note it.
+- **Child of a left-out parent** (for example an allowance under QBO's A/R, which is left out). The QBO parent isn't created, so:
+  - if the parent's balance goes to a Books ledger (§1) with the same `type` and `subType` as the child, create the child **under that Books ledger**, named `<Books ledger name>: <child's QBO name>` (QBO `Accounts Receivable (A/R):Allowance for doubtful accounts` → `Accounts Receivable: Allowance for doubtful accounts` under the Books A/R ledger);
+  - otherwise (no such Books ledger, for example no A/R ledger because open invoices are recreated), create the child **top-level with its own QBO name only** (`Allowance for doubtful accounts`).
+
+  Either way, list it in the review list as a sub-account of a left-out parent.
 - Names must be unique in Books, **case-insensitively** (`Payroll expenses` clashes with `Payroll Expenses`). Check every planned name against every ledger that will remain before creating anything. A QBO account whose name matches a kept ledger of the same type maps to that ledger, and its sub-accounts are created under it (SKILL.md Step 4, rule 3). Two QBO accounts that end up with the same Books name, or one that clashes with a ledger of a different type, go in the review list. Never rename one on your own.
 
 ### Normalizing names
@@ -178,6 +188,16 @@ A near match is never applied on its own; it's offered (SKILL.md Step 4, rule 5)
 
 When a QBO parent near-matches a ledger, its children near-match that ledger's children of the same kind. If one QBO account near-matches several ledgers, offer the one sharing the most words, and say there were others.
 
+### One ledger, several QBO accounts
+
+A Books ledger can take at most one QBO account. When several QBO accounts match or near-match the same ledger (QBO `Supplies` and `Office expenses` both near-matching Books `Office Supplies`), decide in code, in this order:
+
+1. A **name match** beats any near match.
+2. Otherwise, the QBO account sharing **more words** with the ledger wins (`Supplies` shares one word with `Office Supplies`, `Office expenses` shares one: a tie).
+3. A tie is **not** broken automatically: list the competing accounts together in the near-match question and let the user pick which one uses the ledger.
+
+Every QBO account that loses moves on to its next-best near match, if it has one that isn't taken, and otherwise becomes a create. Show these together in the plan, so the user sees why a QBO account didn't get the ledger they expected.
+
 ## 7. Review list (everything the user must look at before Step 7)
 
 Build it from the steps above, and don't show the plan as ready while any **blocking** item is open:
@@ -194,6 +214,9 @@ Build it from the steps above, and don't show the plan as ready while any **bloc
 | Left-out account with a nonzero balance but no Books target | Yes, until the user says create it as an ordinary ledger or where the balance goes |
 | Open-invoice customer with no Mercury customer (`open-invoices.md` §2) | Yes, until the user adds the customer or leaves that invoice in the A/R remainder |
 | Near match to a kept or old Books ledger (SKILL.md Step 4, rule 5) | Yes, until the user picks use or create |
+| Several QBO accounts tied for one Books ledger (§6) | Yes, until the user picks which one uses it |
+| A/R-typed account whose name doesn't match what it holds (§1) | No; inform |
+| Sub-account of a left-out parent (§6) | No; inform |
 | Old ledger with entries whose target isn't a name or near match (`replace-books-chart.md` §2) | Yes, until the user picks or confirms a target |
 | Manual entry on an old ledger with no answer to its proposal | Yes, until the user approves, changes or skips it |
 | Invoicing or Bill Pay check that needs the user (`invoice-bill-pay-checks.md` checks 3, 6, 7) | Not for the plan; the ledgers it names are kept until the user confirms. Checks 1–2 are follow-ups after the run |

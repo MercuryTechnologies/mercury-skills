@@ -126,7 +126,7 @@ SKILL.md Step 8 follows this order. Each step reads the live state first, so a r
 5. Confirm any Bill Pay changes the user said they'd make (`invoice-bill-pay-checks.md` checks 6–7). Don't wait on Invoicing's default accounts.
 6. Move categorization rules (§4).
 7. Recategorize bank transactions (at most 90 per call), update bill lines, and apply the approved manual-entry changes (§3).
-8. Read the chart again, then delete the old ledgers on the Delete list (§5), 100 per call, deepest children first.
+8. Read the chart again, then delete the old ledgers on the Delete list (§5), **at most 100 IDs per call** (a longer list is refused outright), deepest children first.
 
 ## 7. Comparing the balance sheet with QBO
 

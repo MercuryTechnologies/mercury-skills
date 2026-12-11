@@ -12,6 +12,7 @@ Every other ledger is an **old ledger**. Its activity moves to a ledger in the n
 
 | Kept ledger | How to find it |
 |---|---|
+| Books' system and transfer ledgers | Any ledger with `subType: "transfersBetweenAccounts"` (for example Bill Pay Clearing and other clearing ledgers Books uses to move money between accounts), `editable: false`, or a `sortCode` on Books' reserved list (`account-type-mapping.md` §5). Never deleted, renamed or renumbered, even when `deletable` is `true`. |
 | Required ledgers | `isRequired: true` in `getBooksLedgers`: uncategorized inflow and outflow, transfers, payroll, retained earnings and the opening balances ledger, and A/R and A/P when the chart has them as required (`requiredLedgerPurpose: "accountsReceivable"` / `"accountsPayable"`). Many charts don't. Required ledgers can be renamed, so find them by `requiredLedgerPurpose`, never by name. |
 | Source-account ledgers | Every `ledgerId` in `getBooksSourceAccounts`, whatever its `origin`: `mercury` (Mercury accounts and cards), `plaid` (connected banks and cards), `manual` (manual accounts), `rutterCommerce` (commerce feeds). |
 | Targets of the leave-out list | The Books ledgers that QBO system-account balances land on (`account-type-mapping.md` §1): A/R, A/P, Undeposited Funds, Cash - Adjustments, and any other that receives a balance, including the ones this run creates as ordinary ledgers because the chart had none. |
@@ -29,7 +30,9 @@ Every old ledger with something on it needs a **target**: a ledger in the new ch
 Propose targets in code, then show them:
 
 - An old ledger that a QBO account reuses (SKILL.md Step 4) is its own target: nothing moves, it's renamed.
-- Otherwise, pick a new-chart ledger with the same `type`, preferring the same `subType` and then the closest name. Never propose a target of a different `type`; if there's none, ask.
+- **A target is proposed only when it makes sense for the activity:** a new-chart ledger with the same `type` and `subType` whose name is a name match or near match (`account-type-mapping.md` §6) for the old ledger. "Closest name" isn't enough: an old "Meals" ledger never goes to "Meetings" because the words look alike.
+- Every other old ledger **with activity** has no proposed target: list it with its entry count, amount and a few sample descriptions, and the user picks or confirms the target. It blocks the plan until they do. Old ledgers with nothing on them need no target; they're simply deleted.
+- Never a target of a different `type`.
 - Targets for bank-transaction categorizations can't be A/R or A/P ledgers, the opening balances ledger, an uncategorized ledger, or a source-account ledger (`categorizeBooksTransactions` refuses them with `ineligibleLedger`, `uncategorizedLedger` or `sourceAccountLedger`). Pick another target or ask.
 
 Show the map grouped by target, with the number of entries and the amount moving from each old ledger. The user approves it as part of the plan, and can change any target.
@@ -69,14 +72,20 @@ The `debit` 120.00 line is on the opposite side from the payment's own `credit` 
 **Confirming a move.** Mark a move done only after reading the result back, and check that nothing changed since you read it, because the last write wins:
 
 - `categorizeBooksTransactions` is all or nothing per call. `invalidCategorizationItems` lists the items to fix; fix them and resend. A 500 may have applied the call: read the transactions again before retrying. A `transferMatched` item is matched to a transfer: leave it, and its ledger stays. Just before writing, compare each transaction's `categorizationLines` with what you read; if someone changed it, stop and show the user.
-- `updateBooksInvoice` can answer HTTP 202 with `syncStatus: "pending"`: don't send it again; read the invoice with `getBooksInvoice` until it shows the new ledgers.
+- `updateBooksBill`: read the bill back with `getBooksBills` (`ids`) and check each moved line's `ledgerId`.
 - `bulkUpdateBooksJournalEntries` returns no content: read each entry back with `retrieveBooksJournalEntry`.
 
 ## 4. Categorization rules
 
 Read every rule with `getBooksCategorizationRules` (pages of up to 100). There's no tool to edit a rule, so moving one means deleting it and creating it again, and the new rule doesn't keep the old one's place: `createBooksCategorizationRule` places it by how specific its conditions are, so it **may rank differently** against the other rules, and it has no status field, so it **can't create a rule inactive**. Show every affected rule in the plan with that warning, and repeat it in the final report.
 
-- **Active rules on an old ledger:** `deleteBooksCategorizationRule`, then `createBooksCategorizationRule` with the same `conditions` and the target ledger (delete first: create refuses conditions the organization already has a rule for). If the create fails, create the original rule again on the old ledger and **stop before the deletes**: that old ledger stays.
+- **Active rules on an old ledger.** `createBooksCategorizationRule` refuses conditions the organization already has a rule for, so the new rule can't be created while the old one exists. Make the move crash-safe through the run log instead, one rule at a time:
+  1. Write the old rule's full `conditions` and `outputs`, its target ledger and the state `pending` to the run log.
+  2. `deleteBooksCategorizationRule` on the old rule; log `deleted`.
+  3. `createBooksCategorizationRule` with the same `conditions` and the target ledger; read it back with `getBooksCategorizationRules`; log `done` with the new rule's ID.
+  4. If the create fails or times out, first read the live rules: if a rule with these `conditions` and the target ledger exists, the create landed: log `done`. Otherwise create the original rule again on the old ledger from the log, and **stop before the deletes**: that old ledger stays.
+
+  On a rerun, any rule logged `pending` or `deleted` without a matching live rule is created from the log before anything else happens.
 - **Inactive or invalid rules on an old ledger:** they categorize nothing, and create can't make an inactive rule. Ask once: delete them, or keep them (their old ledger stays).
 
 The list leaves out rules the API can't represent, such as accounting-integration rules that set a Mercury custom category. Those rules are invisible to this run, and one can still take precedence over a listed rule. Tell the user, in the plan and the report, to look over the full rule list and its order in Mercury after the run.
@@ -98,15 +107,37 @@ Call `deleteBooksLedgers` with at most 100 IDs per call, **deepest children firs
 
 **`deleteBooksLedgers` doesn't stop you from deleting Bill Pay's default ledger, or a ledger Bill Pay vendors or catalog items use.** Never delete a ledger the user names in `invoice-bill-pay-checks.md` checks 3, 6 or 7.
 
-## 6. Order of writes
+## 6. Order of writes and batch sizes
 
-SKILL.md Step 8 follows this order. Each step reads the live state first, so a rerun picks up where the last one stopped.
+SKILL.md Step 8 follows this order. Each step reads the live state first, so a rerun picks up where the last one stopped. Batch sizes hold for any chart size; a 640-account chart takes about 7 create calls, 30 rename calls and 7 opening-balance calls.
 
-1. Rename any old ledger being deleted whose name or number a QBO ledger needs (for example add " (pre-QuickBooks)" and move it to a free number). Then rename, renumber and re-parent reused ledgers, then create the QBO ledgers, parents first, and the open-invoice clearing ledger if the plan recreates invoices.
-2. Recreate open invoices (`open-invoices.md` §4–5), if the plan does.
-3. Set opening balances: one final balance per ledger, including `0` on every old ledger that has one, and the A/R remainder and clearing offset (`open-invoices.md` §3).
-4. Confirm any Bill Pay changes the user said they'd make (`invoice-bill-pay-checks.md` checks 6–7). Don't wait on Invoicing's default accounts.
-5. Save the profit and loss totals for the cutover to today (`getBooksProfitAndLoss`): total revenue, total expenses and net income. The map only moves entries between ledgers of the same type, so these totals must not change. SKILL.md Step 9 checks them.
+1. **Park.** Find every existing ledger (old or reused, never kept) whose current name, after normalizing, or current number is planned for a **different** ledger in the final chart. Rename each with `updateBooksLedgers`, 20 per call, to:
+   - name: `zz parked <first 8 characters of its ledger ID> <its current name>`, cut to fit Books' name limit if refused;
+   - number: the highest free number in its own subtype's range (`account-type-mapping.md` §5), counting down, that no ledger in the final plan uses.
+
+   Parking every collision first means no rename or create later hits `duplicateName` or `duplicateSortCode`, even when two ledgers swap names. Parked ledgers that are being deleted stay parked until they're deleted.
+2. **Build the chart layer by layer.** Depth 0 is top-level ledgers, depth 1 their children, and so on, in the final chart. For each depth in turn:
+   - rename, renumber and re-parent the reused ledgers at that depth (`updateBooksLedgers`, 20 per call);
+   - create the new ledgers at that depth (`createBooksLedgers`, 100 per call), with `parentId` from the run log (a QBO sub-account of a kept ledger gets the kept ledger's ID).
+
+   So every parent exists, with its final name, before anything is reused into it or created under it. Include the open-invoice clearing ledger at depth 0 when the plan recreates invoices.
+3. **Closes, then open invoices.** Read `getBooksCloses` again (a close on or after the cutover that the plan didn't show stops the run), then recreate open invoices (`open-invoices.md` §4–5) if the plan does.
+4. **Opening balances** (`setBooksLedgerOpeningBalances`, 100 per call, never a Mercury-linked ledger): first the carried income and expense balances in their own call, read back with `getBooksLedgers`, with SKILL.md Step 6's fallback if any is refused; then Retained Earnings, with its fallback; then the rest, including `0` on every old ledger that has a balance, the A/R remainder and the clearing offset (`open-invoices.md` §3).
+5. Confirm any Bill Pay changes the user said they'd make (`invoice-bill-pay-checks.md` checks 6–7). Don't wait on Invoicing's default accounts.
 6. Move categorization rules (§4).
-7. Recategorize bank transactions, update bill lines, and apply the approved manual-entry changes (§3).
-8. Read the chart again, then delete the old ledgers on the Delete list (§5).
+7. Recategorize bank transactions (at most 90 per call), update bill lines, and apply the approved manual-entry changes (§3).
+8. Read the chart again, then delete the old ledgers on the Delete list (§5), 100 per call, deepest children first.
+
+## 7. Comparing the balance sheet with QBO
+
+Books' `getBooksBalanceSheet` summary rows (`rowKind: "summary"`) for asset, liability and equity carry `totalAmounts` that are **positive on the type's normal side**: assets debit-positive, liabilities and equity credit-positive, with contra ledgers already subtracted. Equity includes the system-calculated retained earnings and current year earnings (the response's `retainedEarnings`), which are added to those ledger rows. QBO's balance sheet reports **TOTAL ASSETS**, **Total Liabilities** and **Total Equity** (including net income) positive on the same sides. So compare them directly, as decimals, after taking out cutover-day activity (SKILL.md Step 9).
+
+Every reconciling item `d` (`account-type-mapping.md` §1: QBO − Books, natural direction) on an asset ledger lowers Books' assets by `d`; on a liability ledger it lowers Books' liabilities by `d`. The opening balances ledger absorbs the other side, so:
+
+```
+Books assets      = QBO assets      − Σ d(asset ledgers)
+Books liabilities = QBO liabilities − Σ d(liability ledgers)
+Books equity      = QBO equity      − Σ d(asset ledgers) + Σ d(liability ledgers)
+```
+
+A Books-only Mercury account is an item with a QBO balance of `0`, so `d` is minus its Books balance. Kept opening balances the user chose to keep add to their section and to equity the same way. Any difference these don't explain, to the cent, is an error to find before reporting done.

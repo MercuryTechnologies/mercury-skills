@@ -1,6 +1,6 @@
 ---
 name: mercury-quickbooks-to-books
-description: "Switch a company's bookkeeping from QuickBooks Online (QBO) to Mercury Books through the Mercury MCP: take a snapshot of QBO as of the cutover (the Books entries start date), replace the Books chart of accounts with the QBO one (moving categorized transactions, bill lines and rules off the old ledgers, proposing new accounts for manual entries, then deleting the old ledgers), recreate invoices that were open at the cutover, check that Invoicing and Bill Pay map into the new chart, and set opening balances. Use when someone says switch from QuickBooks, move off QBO, migrate to Mercury Books, import or replace my chart of accounts, or bring my QuickBooks balances over."
+description: "Switch a company's bookkeeping from QuickBooks Online (QBO) to Mercury Books through the Mercury MCP: take a snapshot of QBO as of the cutover (the Books entries start date), replace the Books chart of accounts with the QBO one (moving categorized transactions, bill lines and rules off the old ledgers, proposing new accounts for manual entries, then deleting the old ledgers), recreate invoices that were open at the cutover, check that Invoicing and Bill Pay map into the new chart, and set opening balances. Reads QBO through a QuickBooks MCP connector, or from a chart of accounts and trial balance the user downloads from QBO and uploads, with no QuickBooks connection. Use when someone says switch from QuickBooks, move off QBO, migrate to Mercury Books, import or replace my chart of accounts, upload my trial balance, or bring my QuickBooks balances over."
 metadata:
   version: "1.0.0"
   category: agentic
@@ -31,10 +31,10 @@ Every write goes to the company's live general ledger. Deleted ledgers and creat
 | Side | Source | Check |
 |---|---|---|
 | Mercury Books | The Mercury MCP server (`https://mcp.mercury.com/mcp`), connected with the Books write permissions in this skill's `metadata.scopes`. Its tools are named `getBooksInstances`, `getBooksLedgers`, … | `getBooksInstances` lists one instance. Empty list → Books isn't set up; stop and tell the user to turn on Books in Mercury. If a write tool this skill needs is missing, the connection lacks its permission: ask the user to reconnect the Mercury MCP and grant it. |
-| QuickBooks | Intuit's QuickBooks Online MCP server (`search_accounts`, `get_trial_balance`, …), or Intuit's hosted QuickBooks connector (`accounts_search`, `reports_trial_balance`, …) | Search your tools for either set of names. How to call them and parse what they return: `references/quickbooks-mcp.md` (the hosted connector has its own section there). |
-| QuickBooks fallback | CSV exports the user uploads | Use when no QuickBooks connector is available or it can't produce a report. How to export and parse them: `references/quickbooks-mcp.md` §6. |
+| QuickBooks, connected | Intuit's QuickBooks Online MCP server (`search_accounts`, `get_trial_balance`, …), or Intuit's hosted QuickBooks connector (`accounts_search`, `reports_trial_balance`, …) | Search your tools for either set of names. How to call them and parse what they return: `references/quickbooks-mcp.md` (the hosted connector has its own section there). |
+| QuickBooks, uploaded files | Reports the user downloads from QuickBooks Online and gives you: the **chart of accounts** and the **trial balance** (required), the **balance sheet** and **profit and loss** (recommended), and **A/R aging detail** (only to recreate open invoices) | No QuickBooks connection, app or credentials. What to tell the user to download, with the exact dates, and how to read the files: `references/quickbooks-file-upload.md`. |
 
-If no QuickBooks tools are available, say so and offer both paths: set up the QuickBooks MCP server (setup in `references/quickbooks-mcp.md`), or export the CSV files in `references/quickbooks-mcp.md` §6, all as of the snapshot date.
+**Pick the QuickBooks path in Step 1.** If QuickBooks tools are available, use them unless the user says they'd rather upload files. If none are, say so and offer both paths, upload first because there is nothing to install: **upload files** (`references/quickbooks-file-upload.md`), or set up the QuickBooks MCP server (`references/quickbooks-mcp.md`). Record the choice in the run log. Both paths save the same data, and every step after Step 2 is the same, apart from the differences listed in `references/quickbooks-file-upload.md` §5. If a connector fails or can't produce one report, offer to take that report as an upload; never switch paths without asking.
 
 Never invent account data. If a source fails or returns partial data, stop and say what's missing.
 
@@ -53,10 +53,10 @@ Never invent account data. If a source fails or returns partial data, stop and s
 
 Find the entries start date with `getBooksBalanceSheet`, `period: "monthly"`, `startDate` = today minus 5 years, `endDate` = today. Columns before the entries start date come back with `isPartial: true` and **no `startDate`**. The entries start date is the `startDate` of the first column that has one. If even the first column has a `startDate`, the start date may be earlier: query the 5 years before that window, and repeat until a column without a `startDate` appears, or ask the user to read it in Books → Settings → Books Details.
 
-If QuickBooks tools are available, call `get_preferences` and `get_company_info` too (`references/quickbooks-mcp.md` §1; with the hosted connector, `company_directory` then `company_get_context`) to prefill the fiscal year and confirm the company. Then confirm, in one message:
+If QuickBooks tools are available, call `get_preferences` and `get_company_info` too (`references/quickbooks-mcp.md` §1; with the hosted connector, `company_directory` then `company_get_context`) to prefill the fiscal year and confirm the company. On the upload path there's nothing to prefill: ask the user for the fiscal year start month, whether multicurrency is on, and the QuickBooks close date, and tell them where QuickBooks shows each one (`references/quickbooks-file-upload.md` §1). Then confirm, in one message:
 
 1. **Cutover date** = the Books entries start date you read. Say it in plain words, for example: "Your Books entries start date is **January 1, 2027**, so that's the cutover. I'll bring over your QuickBooks balances as of the end of **December 31, 2026**. Anything recorded in QuickBooks from January 1, 2027 on is ignored; record it in Books instead."
-2. **Fiscal year start month** (QBO's setting, or January) — it sets the trial balance window (Step 2) and how income and expense balances come over (Step 6).
+2. **Fiscal year start month** (QBO's setting; on the upload path, the user's answer, never assumed) — it sets the trial balance window (Step 2) and how income and expense balances come over (Step 6).
 
 Also tell them how to change it: **to use a different cutover date, change the entries start date in Books → Settings → Books Details**, then tell you, and you read it again (this tool set can't change it). Warn that moving the start date can hide or change activity and opening balances already in Books, so they should read what the app says before confirming. Never continue with a cutover that differs from the start date.
 
@@ -64,20 +64,24 @@ Say how income and expense balances will come over (Step 6: carried year to date
 
 ## Step 2 — Pull QuickBooks data as of the cutover
 
-Let **S** be the snapshot date (cutover − 1 day) and **F** the first day of the fiscal year that contains S (from the fiscal year start month). Pull, following `references/quickbooks-mcp.md` §2–5 (or the CSVs, §6), and save each raw result:
+Let **S** be the snapshot date (cutover − 1 day) and **F** the first day of the fiscal year that contains S (from the fiscal year start month). Pull, following `references/quickbooks-mcp.md` §2–5, and save each raw result.
 
-- **Accounts:** every account, active and inactive (two `search_accounts` calls): `qboId`, `name`, `fullyQualifiedName`, `acctNum` (may be empty), `accountType`, `accountSubType`, `classification`, `parentQboId`, `active`.
+**Upload path:** once the user has confirmed the cutover and the fiscal year start month, send the download instructions in `references/quickbooks-file-upload.md` §2, with F and S filled in as real dates, and wait for the files. Read them with §3–4 of that file. A file with the wrong period, basis or report is never used: tell the user the one setting to change and ask for it again.
+
+Either way, you end up with:
+
+- **Accounts:** every account, active and inactive (two `search_accounts` calls, or the chart of accounts file): `qboId` (on the upload path, the full account path stands in for it everywhere), `name`, `fullyQualifiedName`, `acctNum` (may be empty), `accountType`, `accountSubType`, `classification`, `parentQboId`, `active`.
 - **Trial balance** from F to S, **accrual basis**: one row per account with `debit` and `credit`.
-- **Balance sheet** as of S and **profit and loss** from F to S, accrual basis. Step 9 compares Books with these.
-- **Open invoices as of S** and their customers (`references/open-invoices.md` §1).
+- **Balance sheet** as of S and **profit and loss** from F to S, accrual basis. Step 9 compares Books with these. On the upload path they're recommended, not required (`references/quickbooks-file-upload.md` §5).
+- **Open invoices as of S** and their customers (`references/open-invoices.md` §1). On the upload path, only if the user uploaded the A/R aging detail; otherwise the A/R approach is **A/R balance only** (Step 6).
 
 Checks before going on (all in code):
 - **The window.** The trial balance header's start date is F and its end date is S, its basis is Accrual, and F ≤ S < F + 1 year. Otherwise pull it again. When the cutover is a fiscal year start, F is the start of the *previous* fiscal year, so income and expense rows hold that whole year: they are **not** zero.
 - Trial balance total debits = total credits, to the cent, and equal its own grand total row. If not, stop: the report is wrong or truncated.
-- Every trial balance row matches an account by ID (by full account path for CSV exports). Unmatched rows → ask the user.
-- Accounts created in QBO on or after the cutover (`MetaData.CreateTime`) are post-cutover: leave them out.
-- Account counts match each search's reported total. A result that came back truncated is never used: fetch it again.
-- The trial balance's income and expense rows, netted, equal the profit and loss report's net income for F to S, to the cent.
+- Every trial balance row matches an account by ID (uploaded files: by account number or full account path, `references/quickbooks-file-upload.md` §4). Unmatched rows → ask the user.
+- Accounts created in QBO on or after the cutover (`MetaData.CreateTime`) are post-cutover: leave them out. Uploaded files have no creation date (`references/quickbooks-file-upload.md` §4).
+- Account counts match each search's reported total (connected path). A result that came back truncated is never used: fetch it again.
+- The trial balance's income and expense rows, netted, equal the profit and loss report's net income for F to S, to the cent (when there is a profit and loss).
 - **Unapplied Cash Payment Income** and **Unapplied Cash Bill Payment Expense** rows are zero. If not, the report is on cash basis: pull it again on accrual. If they're still nonzero, stop and ask.
 - The open invoices' balances at S add up as `references/open-invoices.md` §1 says.
 
@@ -201,7 +205,7 @@ Reruns are safe: look ledgers up from the run log or `getBooksLedgers` before cr
 
 ## Step 9 — Verify against the QBO snapshot and report
 
-Compare Books with QBO's reports as of S from Step 2, never with totals saved during the run.
+Compare Books with QBO's reports as of S from Step 2, never with totals saved during the run. On the upload path without a balance sheet or profit and loss, the targets come from the trial balance (`references/quickbooks-file-upload.md` §5); say so in the report.
 
 - `getBooksLedgers` (one call, `limit: 1000`): every ledger is a QBO ledger, a kept ledger, the open-invoice clearing ledger, or on the plan's Stays list. List anything else. Every planned ledger has the planned `openingBalance`, every cleared ledger's is missing or `0`, and every deleted ledger is gone.
 - **Balance sheet.** `getBooksBalanceSheet` with `period: "daily"` and `startDate` = `endDate` = the cutover. First take out activity dated the cutover that isn't part of the opening position: every journal entry dated the cutover except opening balances and the recreated invoices (`listBooksJournalEntries` for that day with `expand: "lineEntries"`). Then compare the asset, liability and equity totals with QBO's balance sheet at S, using the sign recipe in `references/replace-books-chart.md` §7. Every difference must be explained by a listed reconciling item, to the cent.

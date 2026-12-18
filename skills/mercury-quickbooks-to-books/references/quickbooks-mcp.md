@@ -91,31 +91,13 @@ If the server refuses a date filter, drop it, fetch with the other filters, and 
 
 Get each customer's `DisplayName` and `PrimaryEmailAddr.Address` with `search_customers` filtered on `Id` (the email may be missing). Cross-check per customer with `get_aged_receivables` (`report_date` = S, `aging_method: "Report_Date"`).
 
-## 6. CSV exports (fallback)
+## 6. Uploaded files
 
-Ask the user for these exports, each with the dates shown, accrual basis where the report has one:
-
-| File | In QBO |
-|---|---|
-| Chart of accounts | Settings ⚙ → Chart of accounts → Run report → Export → CSV. Include inactive accounts. |
-| Trial balance | Reports → Trial Balance → custom period F to S; Accounting method **Accrual**; Export → CSV. |
-| Balance sheet | Reports → Balance Sheet → custom period S to S; **Accrual**; Export → CSV. |
-| Profit and loss | Reports → Profit and Loss → custom period F to S; **Accrual**; Display columns by Total; Export → CSV. |
-| Open invoices | Reports → Open Invoices → report date S; Export → CSV. Only if the user wants open invoices recreated. |
-
-Parse them in code, never by reading them by eye:
-
-- **Header.** QBO puts title lines (company name, report name, the period) above the column header. Find the header row by its column titles (`Account`, `Debit`, `Credit`; `Date`, `Transaction type`, `Num`, `Customer`, `Due date`, `Amount`, `Open balance`), and check the period line and the basis line (usually at the bottom, `Accrual Basis …`) match what you asked for. Otherwise ask for the export again.
-- **Control totals.** Before dropping summary rows, save them: the trial balance's TOTAL debit and credit, the balance sheet's TOTAL ASSETS, Total Liabilities and Total Equity, and the profit and loss's total income, total expenses and net income. SKILL.md Step 2 checks your sums against them, and Step 9 compares Books with them.
-- **Rows.** Then skip blank rows and total rows (first cell starting with `Total` or `TOTAL`). Account names are full paths, `Parent:Child`; join the trial balance to the chart of accounts on the full path, exactly. An unmatched row: ask the user.
-- **Money.** Strip `$`, thousands separators and spaces; `(1,234.56)` and `-1234.56` are negative; an empty cell is `0`. Parse into `decimal.Decimal` (or integer cents), never a float. A value that isn't a number: stop and show the row.
-- **A trial balance row with both a debit and a credit is an error**, not a net: stop and show it. QBO puts each account on one side.
-- **Open invoices:** keep rows whose transaction type is Invoice; credit memos and payments are the negative items `open-invoices.md` §1 sends to the A/R remainder. There are no line details: use one line per invoice. Customer emails aren't in this report: ask the user for missing ones (`open-invoices.md` §2).
-- The CSVs have no account IDs: use the full path as the account key throughout, and the chart of accounts' `Account #` column (if account numbers are on) for `acctNum`.
+If the user can't or won't connect QuickBooks, or the connector can't produce a report, they can download the reports from QuickBooks Online and upload them instead: `quickbooks-file-upload.md`.
 
 ## If a call fails
 
-The server returns errors as text starting with `Error`. A timeout, a rate limit (`429`, `ThrottleExceeded`) or a server error: retry at most 3 times, waiting about 2, 5 and 15 seconds, then stop and say which call failed. `AuthenticationFailed` or a token error means the refresh token has lapsed (it lasts about 100 days): don't retry; the user has to run `npm run auth` again. Don't switch to the CSV path on your own: say what failed and offer the CSV exports (§6).
+The server returns errors as text starting with `Error`. A timeout, a rate limit (`429`, `ThrottleExceeded`) or a server error: retry at most 3 times, waiting about 2, 5 and 15 seconds, then stop and say which call failed. `AuthenticationFailed` or a token error means the refresh token has lapsed (it lasts about 100 days): don't retry; the user has to run `npm run auth` again. Don't switch to uploaded files on your own: say what failed and offer to take that report as an upload (§6).
 
 ## Intuit's hosted QuickBooks connector
 

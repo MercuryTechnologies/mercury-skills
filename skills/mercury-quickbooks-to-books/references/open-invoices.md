@@ -15,7 +15,7 @@ As everywhere in this skill, QBO is a snapshot: only invoices dated on or before
 3. **Keep** invoices whose balance at S is greater than 0.
 4. **Customers:** `search_customers` by `Id` for each customer's display name and `PrimaryEmailAddr.Address` (may be missing).
 
-**Hosted connector:** if it has an A/R aging detail or open-invoices report that takes an as-of date, run it as of S and use its open balances. Otherwise apply the same recipe with `transactions_search` (find the payment and credit reads by description). **CSV:** the Open Invoices report as of S (`quickbooks-mcp.md` §6).
+**Hosted connector:** if it has an A/R aging detail or open-invoices report that takes an as-of date, run it as of S and use its open balances. Otherwise apply the same recipe with `transactions_search` (find the payment and credit reads by description). **Uploaded files:** the A/R Aging Detail report as of S (`quickbooks-file-upload.md` §2 and §4). Without it, the A/R approach is A/R balance only (§3).
 
 Keep for each invoice: QBO `Id`, invoice number (`DocNumber`, may be empty), the A/R account it posts to (`ARAccountRef`, the main A/R when missing), customer (QBO ID, name, email), invoice date, due date, each line (description and amount, discounts negative), sales tax total, total, and **balance at S**. Save it to a file.
 
@@ -73,7 +73,7 @@ Build every request with a script from the saved file:
 | `lines` | One line per QBO line with its description and amount, a `Sales tax` line for the tax total, and, if anything was paid or credited by S, one negative line `Paid or credited in QuickBooks before <cutover>` for total − balance at S. All on the clearing ledger. |
 | `notes` | `Recreated from QuickBooks invoice <number>, dated <date>, due <original due date>, total <total>.` |
 
-The lines must add up to the balance at S exactly; check it in code. From CSV there are no line details: use one line, `QuickBooks invoice <number> balance at <S>`, for the balance at S.
+The lines must add up to the balance at S exactly; check it in code. From uploaded files there are no line details: use one line, `QuickBooks invoice <number> balance at <S>`, for the balance at S.
 
 ## 5. Create: canary first
 

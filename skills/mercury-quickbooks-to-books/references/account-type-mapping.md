@@ -219,7 +219,7 @@ Build it from the steps above, and don't show the plan as ready while any **bloc
 | Sub-account of a left-out parent (§6) | No; inform |
 | Old ledger with entries whose target isn't a name or near match (`replace-books-chart.md` §2) | Yes, until the user picks or confirms a target |
 | Manual entry on an old ledger with no answer to its proposal | Yes, until the user approves, changes or skips it |
-| Invoicing or Bill Pay check that needs the user (`invoice-bill-pay-checks.md` checks 3, 6, 7) | Not for the plan; the ledgers it names are kept until the user confirms. Checks 1–2 are follow-ups after the run |
+| Invoicing or Bill Pay check that needs the user (`invoice-bill-pay-checks.md` checks 3, 6, 7) | Not for the plan; the ledgers it names are kept until the user confirms. Invoicing's mapping (checks 1–3) is a manual step after the run |
 | Cash on hand with no Books cash ledger chosen | Yes, until the user picks a ledger or says create |
 | Contra account (normal balance reversed) | No; confirm |
 | Trial balance on the opposite side from `debitCredit` | No; confirm |

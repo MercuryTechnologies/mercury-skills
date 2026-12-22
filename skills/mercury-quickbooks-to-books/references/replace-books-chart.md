@@ -14,7 +14,7 @@ Every other ledger is an **old ledger**. Its activity moves to a ledger in the n
 |---|---|
 | Books' system and transfer ledgers | Any ledger with `subType: "transfersBetweenAccounts"` (for example Bill Pay Clearing and other clearing ledgers Books uses to move money between accounts), `editable: false`, or a `sortCode` on Books' reserved list (`account-type-mapping.md` §5). Never deleted, renamed or renumbered, even when `deletable` is `true`. |
 | Required ledgers | `isRequired: true` in `getBooksLedgers`: uncategorized inflow and outflow, transfers, payroll, retained earnings and the opening balances ledger, and A/R and A/P when the chart has them as required (`requiredLedgerPurpose: "accountsReceivable"` / `"accountsPayable"`). Many charts don't. Required ledgers can be renamed, so find them by `requiredLedgerPurpose`, never by name. |
-| Source-account ledgers | Every `ledgerId` in `getBooksSourceAccounts`, whatever its `origin`: `mercury` (Mercury accounts and cards), `plaid` (connected banks and cards), `manual` (manual accounts), `rutterCommerce` (commerce feeds). |
+| Source-account ledgers | Every `ledgerId` in `getBooksSourceAccounts`, whatever its `origin`: `mercury` (Mercury accounts and cards), `plaid` (connected banks and cards), `manual` (manual accounts), `rutterCommerce` (commerce feeds). Also any ledger with a `financialAccountType` or `deleteBlockedReason: "linkedSource"`. Sandbox and test accounts count. **Never put one on the Delete list, move its activity off, or ask the user to unlink it so it can be deleted.** Don't rely on `deleteBlockedReason` alone: a connected or manual account's ledger that has transactions shows `hasActivity` instead. |
 | Targets of the leave-out list | The Books ledgers that QBO system-account balances land on (`account-type-mapping.md` §1): A/R, A/P, Undeposited Funds, Cash - Adjustments, and any other that receives a balance, including the ones this run creates as ordinary ledgers because the chart had none. |
 | Ledgers on existing invoices | Every line `ledgerId` in `getBooksInvoices` (all pages), for example Sales Revenue and Sales Taxes Payable. Invoice lines aren't moved, so these ledgers are never deleted. Also Mercury Invoicing's default revenue and sales tax accounts (`integrationMapped`, or as the user reads them in Mercury): the MCP can't change those mappings (`invoice-bill-pay-checks.md`). |
 | Bill Pay's default ledger | The ledger the user names (`invoice-bill-pay-checks.md`, check 6). Never deleted. |
@@ -90,9 +90,20 @@ Read every rule with `getBooksCategorizationRules` (pages of up to 100). There's
 
 The list leaves out rules the API can't represent, such as accounting-integration rules that set a Mercury custom category. Those rules are invisible to this run, and one can still take precedence over a listed rule. Tell the user, in the plan and the report, to look over the full rule list and its order in Mercury after the run.
 
-## 5. Deleting old ledgers
+## 5. Moving residual activity, then deleting old ledgers
 
-Just before deleting, read the whole chart again with `getBooksLedgers` (one call, `limit: 1000`) and run §3's inventory again on every deletion candidate. Anything new since the plan (a transaction categorized in the meantime, a manual entry, a new invoice line) stops the deletes for that ledger: show it and get the user's decision. Every candidate should show `deletable: true` in the fresh read.
+Transactions keep arriving while the run is going, so an old ledger that was emptied can have new entries by the time you delete it. That's normal. Move them; don't leave the ledger behind because of them.
+
+**Sweep, just before deleting:**
+
+1. Read the whole chart (`getBooksLedgers`, one call, `limit: 1000`) and the source accounts again, and run §3's inventory again on every deletion candidate.
+2. **Move the residual.** A new bank transaction or bill line on an old ledger that has an approved target moves to that target with §3's recipe, read back as usual. The plan's yes covers it. Log each one.
+3. **Ask first** about anything else that's new: an entry on an old ledger that has no target, a manual entry, a rule, or an entry in a closed period. A new invoice line, or an entry no tool can move, means the ledger stays (§1, §3).
+4. Run the inventory again, and repeat from 2 until nothing new shows up, at most 3 passes. A ledger that still gets new entries after that stays: tell the user what keeps posting to it (a rule, a Bill Pay setting, someone categorizing to it) and that a rerun finishes the job.
+
+A ledger that's waiting on an answer doesn't hold up the others. A parent that's left only because of its child goes too: empty and delete the child, then delete the parent. When the deletes are done, SKILL.md Step 9 confirms that everything ties to QuickBooks. Residual activity dated after the cutover day doesn't affect that comparison, and activity dated on the cutover day is taken out of it.
+
+**Before each delete call, check in code** that none of its IDs is a kept ledger, and in particular that none is a linked ledger (§1). Every candidate should show `deletable: true` in the fresh read.
 
 Delete only what's on the approved Delete list. Ledgers the fresh read shows that aren't on it, such as leftover test accounts, or ledgers with large balances such as Payroll Clearing, are **not** touched: list each one in the report with its balance, for the user and their accountant to decide.
 
@@ -100,10 +111,11 @@ Call `deleteBooksLedgers` with at most 100 IDs per call, **deepest children firs
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `deletingLedgerWithActivity` | Something is still on it | Back to §3: find what's left. If it can't move, the ledger stays. |
+| `deletingLedgerWithActivity` | Something is still on it, often residual activity | Back to the sweep above. If it can't move, the ledger stays. |
 | `deletingParentLedger` | A child is still there | Delete the child first, or keep the parent if the child stays. |
 | `integrationMapped` | An integration still maps to it | Mercury Invoicing or another integration uses it, and the MCP can't change that mapping. The ledger stays: move it to Stays and name the integration setting in the report. |
-| `deletingLinkedLedger`, `deletingRequiredLedger` | It's a kept ledger | It should never be on the list. Remove it and say so. |
+| `deletingLinkedLedger` | It's linked to a source account, so it's a kept ledger | Don't retry and don't unlink it. Move it to the linked accounts kept. Leaving it is the right result, so don't report it as a failure. |
+| `deletingRequiredLedger` | It's a kept ledger | It should never be on the list. Move it to the kept ledgers. |
 
 **`deleteBooksLedgers` doesn't stop you from deleting Bill Pay's default ledger, or a ledger Bill Pay vendors or catalog items use.** Never delete a ledger the user names in `invoice-bill-pay-checks.md` checks 3, 6 or 7.
 
@@ -126,7 +138,7 @@ SKILL.md Step 8 follows this order. Each step reads the live state first, so a r
 5. Confirm any Bill Pay changes the user said they'd make (`invoice-bill-pay-checks.md` checks 6–7). Don't wait on Invoicing's default accounts.
 6. Move categorization rules (§4).
 7. Recategorize bank transactions (at most 90 per call), update bill lines, and apply the approved manual-entry changes (§3).
-8. Read the chart again, then delete the old ledgers on the Delete list (§5), **at most 100 IDs per call** (a longer list is refused outright), deepest children first.
+8. Move residual activity, then delete the old ledgers on the Delete list (§5), **at most 100 IDs per call** (a longer list is refused outright), deepest children first.
 
 ## 7. Comparing the balance sheet with QBO
 
@@ -141,3 +153,16 @@ Books equity      = QBO equity      − Σ d(asset ledgers) + Σ d(liability led
 ```
 
 A Books-only Mercury account is an item with a QBO balance of `0`, so `d` is minus its Books balance. Kept opening balances the user chose to keep add to their section and to equity the same way. Any difference these don't explain, to the cent, is an error to find before reporting done.
+
+## 8. Tying out account by account
+
+§7's totals can match while two accounts are wrong in opposite directions, so check every ledger too. In code, from the QBO trial balance and the approved map, with any fallback the run used:
+
+1. **QuickBooks side.** For each Books ledger that takes a QBO balance, add up the trial balance rows mapped to it and convert the sum to the ledger's natural direction (SKILL.md Step 6). When income and expenses are rolled up, those rows belong to the Retained Earnings ledger. Use every row exactly once. A nonzero row with no ledger is an error, except Opening Balance Equity, which the opening balances ledger absorbs.
+2. **Books side.** `getBooksLedgerBalances` with `startDate` = `endDate` = the cutover, for every ledger in the chart, at most 100 IDs per call. Take `closingBalance`, less the other activity dated that day (SKILL.md Step 9). Don't use `openingBalance`: it's the balance at the end of the day before, and opening balances are dated the cutover. Balances don't include child ledgers, so compare each ledger on its own.
+3. **Compare.** `difference = QBO − Books`, which must be `0`. When invoices were recreated from more than one A/R account, compare the A/R ledgers as one group (`open-invoices.md` §3).
+4. **Books ledgers with a balance and no QBO row.** Only these are expected: the opening balances ledger (its expected residual, SKILL.md Step 6), Books-only accounts, and opening balances the user chose to keep. Leave out Current Year Earnings, which Books calculates; §7 covers it. Anything else is an error.
+
+The only differences allowed are the reconciling items on Mercury-linked ledgers, each equal to the amount in the plan. A changed amount is explained or it's an error.
+
+Save one row per QBO account to `qbo-to-books-<cutover>-tie-out.csv`: QBO account, QBO balance, Books ledger, then the ledger's QBO total, Books balance, difference and cause. Add the ledgers from point 4 at the end.

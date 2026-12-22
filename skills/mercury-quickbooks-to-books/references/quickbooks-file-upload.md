@@ -21,7 +21,7 @@ Once the cutover and fiscal year start month are confirmed, send the user the me
 
 Leave out file 5 if the user doesn't want open invoices recreated (SKILL.md Step 6); ask before sending if you don't know yet.
 
-> To bring your QuickBooks balances over as of the end of **<S in words>**, download these reports from QuickBooks Online. Use a QuickBooks user who can see all reports (an admin or your accountant). Nothing needs to be installed or connected, and I don't need your QuickBooks password.
+> To bring your QuickBooks balances over as of the end of **<S in words>**, download these reports from QuickBooks Online. Use a QuickBooks user who can see all reports (an admin or your accountant). Nothing needs to be installed or connected, I don't need your QuickBooks password, and downloading reports doesn't change anything in QuickBooks.
 >
 > For every report: open **Reports** in the left menu → **Standard reports**, and search for the report by name. Set **Report period** → **Custom dates** with the From and To dates below, because QuickBooks defaults to a recent period, not the one we need. Set **Accounting method** to **Accrual** (it's next to the dates, or under **Customize → General**), then **Run report**. Then **Export/Print ▼ → Export as CSV** (or **Export to Excel**). Don't open and re-save the files, and don't remove the title lines at the top or the footer: send them as downloaded.
 >
@@ -104,6 +104,6 @@ Every chart of accounts row with no trial balance row has a balance of `0` (Quic
 | 2, accounts after S | Left out by creation date | Kept; zero-balance accounts listed so the user can leave them out (§4) |
 | 4–8, account key | `qboId` | Full account path, in the plan, the run log and every mapping |
 | 6, A/R approach | Either | Recreate open invoices only with the A/R aging detail; otherwise A/R balance only |
-| 9, targets | Balance sheet and profit and loss reports | The uploaded balance sheet and profit and loss. If either is missing, compute its totals from the trial balance by classification (§4), and say in the report that the check can't catch a trial balance pulled for the wrong period |
+| 9, targets | Balance sheet and profit and loss reports | The uploaded balance sheet and profit and loss. If either is missing, compute its totals from the trial balance by classification (§4), and say in the report that the check can't catch a trial balance pulled for the wrong period. The account-by-account tie-out uses the uploaded trial balance; there's no second pull to compare |
 
 **Reruns.** The run log keeps each file's SHA-256. If the user sends new files for the same cutover, compare the hashes; if any changed, reparse, rebuild the plan and show it again (SKILL.md Step 7). A changed cutover means new downloads with new dates (SKILL.md: a changed cutover restarts at Step 2).
